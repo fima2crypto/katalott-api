@@ -1,0 +1,11 @@
+requests 
+beautifulsoup4 
+psycopg2-binary
+python-dotenv
+fastapi
+uvicorn
+psycopg2-binary
+gspread
+pandas
+google-auth
+
