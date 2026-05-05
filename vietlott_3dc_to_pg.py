@@ -1,6 +1,6 @@
 """
 Vietlott Max 3D Classic - Scrape & Insert PostgreSQL
-Bang: public.kqm3dc
+Bang: public.m3dckq
 
 Luu y:
   - Giai Dac biet: chi lay bo so DAU TIEN (ve dau) vd: 671 (khong lay 788)
@@ -35,9 +35,9 @@ load_dotenv()
 DB_CONFIG = {
     "host": os.getenv("DB_HOST", "localhost"),
     "port": int(os.getenv("DB_PORT", 5432)),
-    "dbname": os.getenv("DB_NAME", "katalot"),
+    "dbname": os.getenv("DB_NAME", "katalott"),
     "user": os.getenv("DB_USER", "postgres"),
-    "password": os.getenv("DB_PASSWORD", ""),
+    "password": os.getenv("DB_PASSWORD", "bin"),
 }
 
 # ── API ─────────────────────────────────────────────────────────────────────
@@ -118,7 +118,7 @@ def detect_endpoint(render_info: dict) -> str | None:
 
 # ── Parse ─────────────────────────────────────────────────────────────────────
 def parse_value(value: dict, ky: str) -> dict:
-    """Parse API response -> dict khop schema kqm3dc."""
+    """Parse API response -> dict khop schema m3dckq."""
 
     p1 = value.get("RetExtraParam1", "") or ""
     soup = BeautifulSoup(p1, "html.parser")
@@ -281,14 +281,14 @@ def get_latest_ky_vietlott(render_info: dict) -> str | None:
 # ── DB helpers ────────────────────────────────────────────────────────────────
 def get_latest_ky_in_db(conn) -> int:
     with conn.cursor() as cur:
-        cur.execute("SELECT COALESCE(MAX(CAST(ky AS INTEGER)), 0) FROM public.kqm3dc;")
+        cur.execute("SELECT COALESCE(MAX(CAST(ky AS INTEGER)), 0) FROM public.m3dckq;")
         row = cur.fetchone()
     return row[0] if row else 0
 
 
 # ── Upsert ────────────────────────────────────────────────────────────────────
 UPSERT_SQL = """
-INSERT INTO public.kqm3dc (
+INSERT INTO public.m3dckq (
     thu, ngay, ky, db, g1, g2, g3,
     db_cnt, db_amt,
     g1_cnt, g1_amt, g2_cnt, g2_amt,

@@ -12,6 +12,7 @@ from modules.keno.router import router as keno_router
 from modules.m3dc.router import router as m3dc_router
 from modules.m3dp.router import router as m3dp_router
 
+
 app = FastAPI(title="Vietlott API", version="1.0.0")
 
 app.add_middleware(
@@ -25,7 +26,6 @@ app.add_middleware(
 app.include_router(m3dp_router)
 app.include_router(m3dc_router)
 app.include_router(keno_router)
-
 
 if __name__ == "__main__":
 

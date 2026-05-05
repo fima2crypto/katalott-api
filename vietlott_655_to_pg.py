@@ -1,6 +1,6 @@
 """
 Vietlott Power 6/55 - Scrape & Insert PostgreSQL
-Bang: public.kqp655
+Bang: public.p655kq
 
 Cach dung:
   python vietlott_655_to_pg.py --ky 01317 --dry-run
@@ -31,9 +31,9 @@ load_dotenv()
 DB_CONFIG = {
     "host": os.getenv("DB_HOST", "localhost"),
     "port": int(os.getenv("DB_PORT", 5432)),
-    "dbname": os.getenv("DB_NAME", "katalot"),
+    "dbname": os.getenv("DB_NAME", "katalott"),
     "user": os.getenv("DB_USER", "postgres"),
-    "password": os.getenv("DB_PASSWORD", ""),
+    "password": os.getenv("DB_PASSWORD", "bin"),
 }
 
 # ── API ─────────────────────────────────────────────────────────────────────
@@ -80,7 +80,7 @@ def parse_amt(s: str) -> int:
 # ── Parse ─────────────────────────────────────────────────────────────────────
 def parse_value(value: dict, ky: str) -> dict:
     """
-    Parse API response -> dict khop schema kqp655.
+    Parse API response -> dict khop schema p655kq.
 
     RetExtraParam1:
       - <h5> chua ngay: "Ky quay thuong #01317 ngay 16/04/2026"
@@ -234,14 +234,14 @@ def get_latest_ky_vietlott(render_info: dict) -> str | None:
 # ── DB helpers ────────────────────────────────────────────────────────────────
 def get_latest_ky_in_db(conn) -> int:
     with conn.cursor() as cur:
-        cur.execute("SELECT COALESCE(MAX(CAST(ky AS INTEGER)), 0) FROM public.kqp655;")
+        cur.execute("SELECT COALESCE(MAX(CAST(ky AS INTEGER)), 0) FROM public.p655kq;")
         row = cur.fetchone()
     return row[0] if row else 0
 
 
 # ── Upsert ────────────────────────────────────────────────────────────────────
 UPSERT_SQL = """
-INSERT INTO public.kqp655 (
+INSERT INTO public.p655kq (
     thu, ngay, ky,
     n1, n2, n3, n4, n5, n6, n7,
     jp1_cnt, jp1_amt, jp2_cnt, jp2_amt,

@@ -98,10 +98,11 @@ def compute_stats(nums: list, prev_nums: list = None) -> dict:
     }
 
 
+
 def check_jackpot(row: dict) -> dict:
     """Kiem tra ky co trung full so theo nhom bac."""
     green = False  # B05, B06, B07
-    red = False  # B08, B09, B10
+    red = False    # B08, B09, B10
     bac_trung = []
     for i in range(5, 11):
         col = f"b{str(i).zfill(2)}"
@@ -188,42 +189,44 @@ def row_to_giai(row: dict, gtkeno: dict) -> dict:
 
 @router.get("/last")
 def get_keno(
-    limit: int = Query(default=20, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    ngay: Optional[str] = Query(default=None, description="Lọc theo ngày YYYY-MM-DD"),
+    limit: int = Query(default=20, ge=1, le=500),
+    tu_ngay: Optional[str] = Query(default=None, description="Tu ngay YYYY-MM-DD"),
+    den_ngay: Optional[str] = Query(default=None, description="Den ngay YYYY-MM-DD"),
 ):
     conn = get_db()
     try:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        if ngay:
+
+        if tu_ngay and den_ngay:
             cur.execute(
-                "SELECT * FROM public.kqkeno WHERE ngay = %s ORDER BY ky DESC LIMIT %s OFFSET %s",
-                (ngay, limit + 1, offset),
+                "SELECT * FROM public.kqkeno WHERE ngay BETWEEN %s AND %s ORDER BY ky DESC",
+                (tu_ngay, den_ngay),
+            )
+        elif tu_ngay:
+            cur.execute(
+                "SELECT * FROM public.kqkeno WHERE ngay >= %s ORDER BY ky DESC",
+                (tu_ngay,),
+            )
+        elif den_ngay:
+            cur.execute(
+                "SELECT * FROM public.kqkeno WHERE ngay <= %s ORDER BY ky DESC",
+                (den_ngay,),
             )
         else:
             cur.execute(
-                "SELECT * FROM public.kqkeno ORDER BY ky DESC LIMIT %s OFFSET %s",
-                (limit + 1, offset),
+                "SELECT * FROM public.kqkeno ORDER BY ky DESC LIMIT %s",
+                (limit + 1,),
             )
         rows = cur.fetchall()
 
-        count_cur = conn.cursor()
-        if ngay:
-            count_cur.execute(
-                "SELECT COUNT(*) FROM public.kqkeno WHERE ngay = %s", (ngay,)
-            )
-        else:
-            count_cur.execute("SELECT COUNT(*) FROM public.kqkeno")
-        total = count_cur.fetchone()[0]
-
         result = []
-        for i, row in enumerate(rows[:limit]):
+        for i, row in enumerate(rows):
             prev_nums = None
             if i + 1 < len(rows):
                 prev_nums = parse_numbers(rows[i + 1].get("n20", "") or "")
             result.append(row_to_dict(dict(row), prev_nums))
 
-        return {"total": total, "limit": limit, "offset": offset, "data": result}
+        return {"total": len(result), "limit": limit, "data": result}
     finally:
         conn.close()
 
@@ -331,6 +334,115 @@ def get_keno_jackpot(
     finally:
         conn.close()
 
+
+
+
+@router.get("/snt")
+def get_keno_snt(
+    tu_ngay: Optional[str] = Query(default=None, description="Tu ngay YYYY-MM-DD"),
+    den_ngay: Optional[str] = Query(default=None, description="Den ngay YYYY-MM-DD"),
+    limit: int = Query(default=200, ge=1, le=2000),
+):
+    """Tra ve danh sach cac ky theo bac SNT (so nguyen to)."""
+    from itertools import combinations
+    from collections import defaultdict
+
+    conn = get_db()
+    try:
+        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+        # Lay ky moi nhat trong toan bo DB
+        cur.execute("SELECT ky FROM public.kqkeno ORDER BY ky DESC LIMIT 1")
+        latest_row = cur.fetchone()
+        latest_ky = int((latest_row["ky"] or "0").strip()) if latest_row else 0
+
+        if tu_ngay and den_ngay:
+            cur.execute(
+                "SELECT * FROM public.kqkeno WHERE ngay BETWEEN %s AND %s ORDER BY ky DESC",
+                (tu_ngay, den_ngay),
+            )
+        elif tu_ngay:
+            cur.execute(
+                "SELECT * FROM public.kqkeno WHERE ngay >= %s ORDER BY ky DESC",
+                (tu_ngay,),
+            )
+        elif den_ngay:
+            cur.execute(
+                "SELECT * FROM public.kqkeno WHERE ngay <= %s ORDER BY ky DESC",
+                (den_ngay,),
+            )
+        else:
+            cur.execute(
+                "SELECT * FROM public.kqkeno ORDER BY ky DESC LIMIT %s",
+                (limit,),
+            )
+        rows = cur.fetchall()
+        total_ky = len(rows)
+
+        # Tinh tong CNT theo bac
+        bac_cnt = {i: 0 for i in range(2, 11)}
+
+        # to_hop_data: key=tuple(snt), value={cnt, last_ky}
+        to_hop_data = defaultdict(lambda: {"cnt": 0, "last_ky": 0})
+
+        # Build ket qua tung ky
+        result = []
+        for i, row in enumerate(rows):
+            row = dict(row)
+            nums = parse_numbers(row.get("n20", "") or "")
+            snt = sorted([n for n in nums if n in PRIMES])
+            cnt = len(snt)
+            jp = check_jackpot(row)
+            ky_int = int((row.get("ky") or "0").strip())
+
+            if cnt >= 2:
+                bac_cnt[cnt] = bac_cnt.get(cnt, 0) + 1
+
+                # Track to hop
+                key = tuple(snt)
+                to_hop_data[key]["cnt"] += 1
+                if to_hop_data[key]["last_ky"] == 0:
+                    to_hop_data[key]["last_ky"] = ky_int
+
+            # Tinh cach_ky = latest_ky - ky_hien_tai
+            cach_ky = latest_ky - ky_int
+
+            result.append({
+                "ngay": str(row.get("ngay", "")),
+                "gio": (row.get("gio") or "").strip(),
+                "ky": (row.get("ky") or "").strip(),
+                "snt": snt,
+                "snt_str": "-".join(str(n).zfill(2) for n in snt),
+                "cnt": cnt,
+                "cach_ky": cach_ky,
+                "jackpot_green": jp["jackpot_green"],
+                "jackpot_red": jp["jackpot_red"],
+            })
+
+        # Chi lay cac ky co cnt >= 2
+        result_filtered = [r for r in result if r["cnt"] >= 2]
+
+        # Build danh sach to hop
+        to_hop_list = []
+        for key, val in to_hop_data.items():
+            to_hop_list.append({
+                "snt_str": "-".join(str(n).zfill(2) for n in key),
+                "cnt": val["cnt"],
+                "cach_ky": latest_ky - val["last_ky"],
+            })
+
+        # Sort theo cnt DESC mac dinh
+        to_hop_list.sort(key=lambda x: -x["cnt"])
+
+        return {
+            "bac_cnt": [{"bac": k, "cnt": v} for k, v in sorted(bac_cnt.items()) if v > 0],
+            "total_ky": total_ky,
+            "total": len(result_filtered),
+            "data": result_filtered,
+            "to_hop": to_hop_list,
+        }
+    finally:
+        conn.close()
 
 @router.get("/{ky}")
 def get_keno_by_ky(ky: str):

@@ -1,6 +1,6 @@
 """
 Vietlott Keno - Scrape & Insert PostgreSQL
-Bang: public.kqkeno
+Bang: public.kenokq
 
 - Ky dau tien: 0279077 = 28/04/2026 06:08
 - Gio: tinh tu context (cung ngay +8p, sang ngay moi reset 06:08)
@@ -37,7 +37,7 @@ DB_CONFIG = {
     "port": int(os.getenv("DB_PORT", 5432)),
     "dbname": os.getenv("DB_NAME", "katalot"),
     "user": os.getenv("DB_USER", "postgres"),
-    "password": os.getenv("DB_PASSWORD", ""),
+    "password": os.getenv("DB_PASSWORD", "bin"),
 }
 
 # ── URL ──────────────────────────────────────────────────────────────────────
@@ -235,7 +235,7 @@ def get_latest_in_db(conn) -> tuple[int | None, date | None, str | None]:
         cur.execute(
             """
             SELECT CAST(ky AS INTEGER), ngay, gio
-            FROM public.kqkeno
+            FROM public.kenokq
             ORDER BY CAST(ky AS INTEGER) DESC
             LIMIT 1;
         """
@@ -248,7 +248,7 @@ def get_latest_in_db(conn) -> tuple[int | None, date | None, str | None]:
 
 # ── Upsert ────────────────────────────────────────────────────────────────────
 UPSERT_SQL = """
-INSERT INTO public.kqkeno (
+INSERT INTO public.kenokq (
     thu, ngay, gio, ky, n20,
     b10, b09, b08, b07, b06,
     b05, b04, b03, b02, b01

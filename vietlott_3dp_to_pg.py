@@ -1,7 +1,7 @@
 """
 Vietlott Max 3D Pro - Scrape & Insert PostgreSQL
 Endpoint: GameMax3DProResultDetailWebPart / ServerSideDrawResult
-Bang: public.kqm3dp
+Bang: public.m3dpkq
 
 Cach dung:
   python vietlott_3dp.py --ky 00717
@@ -30,11 +30,11 @@ load_dotenv()
 DB_CONFIG = {
     "host": os.getenv("DB_HOST", "localhost"),
     "port": int(os.getenv("DB_PORT", 5432)),
-    "dbname": os.getenv("DB_NAME", "katalot"),
+    "dbname": os.getenv("DB_NAME", "katalott"),
     "user": os.getenv("DB_USER", "postgres"),
-    "password": os.getenv("DB_PASSWORD", ""),
+    "password": os.getenv("DB_PASSWORD", "bin"),
 }
-TABLE_NAME = "public.kqm3dp"
+TABLE_NAME = "public.m3dpkq"
 # ── API ─────────────────────────────────────────────────────────────────────
 BASE_URL = "https://vietlott.vn"
 ASHX_3DP = f"{BASE_URL}/ajaxpro/Vietlott.PlugIn.WebParts.GameMax3DProResultDetailWebPart,Vietlott.PlugIn.WebParts.ashx"
@@ -71,7 +71,7 @@ def parse_cnt(s: str) -> int:
 
 
 def parse_value(value: dict, ky: str) -> dict:
-    """Parse API response -> dict khop schema kqm3dp."""
+    """Parse API response -> dict khop schema m3dpkq."""
 
     # ── RetExtraParam1: ngay + bo so chinh (DB, G1, G2, G3) ──────────────
     p1 = value.get("RetExtraParam1", "") or ""
@@ -237,7 +237,7 @@ def get_latest_ky(render_info: dict) -> str | None:
 
 
 UPSERT_SQL = """
-INSERT INTO public.kqm3dp (
+INSERT INTO public.m3dpkq (
     thu, ngay, ky, db,  g1, g2, g3,
     db_cnt, db_amt, gp_cnt, gp_amt,
     g1_cnt, g1_amt, g2_cnt, g2_amt,
@@ -270,7 +270,7 @@ def upsert(conn, data: dict):
 def get_latest_ky_in_db(conn) -> int:
     """Lay so ky lon nhat dang co trong DB. Tra ve 0 neu chua co data."""
     with conn.cursor() as cur:
-        cur.execute("SELECT COALESCE(MAX(CAST(ky AS INTEGER)), 0) FROM public.kqm3dp;")
+        cur.execute("SELECT COALESCE(MAX(CAST(ky AS INTEGER)), 0) FROM public.m3dpkq;")
         row = cur.fetchone()
     return row[0] if row else 0
 
