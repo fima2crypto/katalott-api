@@ -109,7 +109,8 @@ def append_to_sheet(df, worksheet):
     df = df.sort_values(by="ky", ascending=False)
 
     # 🔥 fix date + null + json
-    df = df.fillna("").astype(str)
+    #df = df.fillna("").astype(str)
+    df = df.fillna("")
 
     rows = df.values.tolist()
     worksheet.insert_rows(rows, row=2, value_input_option="RAW")
