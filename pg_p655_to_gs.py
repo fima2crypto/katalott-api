@@ -90,10 +90,10 @@ def fetch_new_data(max_ky):
         df["ky"] = df["ky"].astype(str).str.strip().str.zfill(5)
 
 
-    cols_n_update = ['n1', 'n2', 'n3','n4','n5','n6','n7']    
-    for col in cols_n_update:
-        # Chuyển sang string, xóa số 0 ở đầu, nếu rỗng thì trả về '0'
-        df[col] = df[col].astype(str).str.lstrip('0')
+   # cols_n_update = ['n1', 'n2', 'n3','n4','n5','n6','n7']    
+   # for col in cols_n_update:
+    #    # Chuyển sang string, xóa số 0 ở đầu, nếu rỗng thì trả về '0'
+     #   df[col] = df[col].astype(str).str.lstrip('0')
 
     return df
 
@@ -114,7 +114,7 @@ def append_to_sheet(df, worksheet):
     df = df.fillna("")
 
     rows = df.values.tolist()
-    worksheet.insert_rows(rows, row=2, value_input_option="RAW")
+    worksheet.insert_rows(rows, row=2, value_input_option="USER_ENTERED")
 
     print(f"Inserted {len(rows)} rows.")
 

@@ -24,10 +24,13 @@ import sys
 import time
 from datetime import datetime
 
+
 import psycopg2
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
+
+import pg_l535_to_gs
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 load_dotenv()
@@ -178,6 +181,7 @@ def parse_value(value: dict, ky: str) -> dict:
         "g5_amt": 30_000,
         "kk_cnt": 0,
         "kk_amt": 10_000,
+        "is_chia": False
     }
 
     # Cau truc bang co dinh:
@@ -213,7 +217,7 @@ def parse_value(value: dict, ky: str) -> dict:
 
     # Ky chia: neu g1_amt > 10tr hoac g2_amt > 5tr -> dd_cnt = 88
     if data["g1_amt"] > 10_000_000 or data["g2_amt"] > 5_000_000:
-        data["dd_cnt"] = 88
+        data["dd_cnt"] = -1
 
     return data
 
@@ -442,3 +446,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    pg_l535_to_gs.main()

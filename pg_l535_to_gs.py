@@ -94,6 +94,12 @@ def fetch_new_data(max_ky):
     if "ky" in df.columns:
         df["ky"] = df["ky"].astype(str).str.strip().str.zfill(5)
 
+    #cols_n_update = ['n1', 'n2', 'n3','n4','n5','n6']    
+    #for col in cols_n_update:
+        # Chuyển sang string, xóa số 0 ở đầu, nếu rỗng thì trả về '0'
+        #df[col] = df[col].astype(str).str.lstrip('0')
+     #   df[col] = df[col].astype(int) 
+
     return df
 
 
@@ -110,10 +116,11 @@ def append_to_sheet(df, worksheet):
 
     # 🔥 fix date + null + json
     #df = df.fillna("").astype(str)
-    df = df.fillna("")
+   # df = df.fillna("")
 
     rows = df.values.tolist()
-    worksheet.insert_rows(rows, row=2, value_input_option="RAW")
+   
+    worksheet.insert_rows(rows, row=2, value_input_option="USER_ENTERED")
 
     print(f"Inserted {len(rows)} rows.")
 
@@ -136,3 +143,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    

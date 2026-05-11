@@ -69,7 +69,7 @@ def compute_mod(nums: list) -> str:
     ]
     return ",".join(parts)
 
-def compute_level(n15: list) -> str:
+def compute_dec(n15: list) -> str:
     return "".join(
         str(sum(1 for n in n15 if n // 10 == d))
         for d in range(4)
@@ -147,10 +147,7 @@ def compute_stats(n15: list, n6: int, prev_n15: list) -> dict:
     snt     = [n for n in n15 if n in PRIMES]
     snt_cnt = len(snt)
 
-    unit_map = {}
-    for n in n15:
-        unit_map.setdefault(n % 10, []).append(n)
-    xx = sorted(n for g in unit_map.values() if len(g) >= 2 for n in g)
+    xx = ",".join(str(d) for d in [11, 22, 33] if d in n15)
 
     ke  = compute_ke(n15)
     mod = compute_mod(n15)
@@ -167,7 +164,7 @@ def compute_stats(n15: list, n6: int, prev_n15: list) -> dict:
         cam=cam or None,
         snt="-".join(map(str, snt)) if snt else None,
         snt_cnt=snt_cnt,
-        xx="-".join(map(str, xx)) if xx else None,
+        xx=xx or None,
         ke=ke,
         mod=mod or None,
         sum=sm,
@@ -177,15 +174,15 @@ def compute_stats(n15: list, n6: int, prev_n15: list) -> dict:
 # ── build detail row ──────────────────────────────────────────────────────────
 
 def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
-                     level_cache, cl5_cache) -> dict:
+                     dec_cache, cl5_cache) -> dict:
     n15 = get_n15(row)
     n6  = get_n6(row)
 
     stats     = compute_stats(n15, n6, prev_n15)
-    level     = compute_level(n15)
+    dec     = compute_dec(n15)
     cl5       = compute_cl5(n15)
-    level_cnt = compute_pattern_cnt(level, level_cache, idx)
-    cl5_cnt   = compute_pattern_cnt(cl5,   cl5_cache,   idx)
+    dec_ck = compute_pattern_cnt(dec, dec_cache, idx)
+    cl5_ck   = compute_pattern_cnt(cl5,   cl5_cache,   idx)
     jpp       = compute_jpp(n15, all_rows, idx)
     qhl       = compute_qhl(all_rows, idx, qh_ky)
     qh_set    = set(qhl)
@@ -194,8 +191,9 @@ def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
     jpck      = compute_jpck(all_rows, idx)
     jpm_info, jpm_cnt = compute_jpmatch(n15, all_rows, idx)
 
-    is_no  = get_int(row, "dd_cnt") > 0
-    is_chi = get_int(row, "g1_amt") > 10_000_000 or get_int(row, "g2_amt") > 5_000_000
+    is_jp  = get_int(row, "dd_cnt") > 0
+    is_chia = get_int(row, "dd_cnt") ==-1
+    is_day = row["ngay"].day in [int(x) for x in n15]
 
     return dict(
         ky      = (row["ky"] or "").strip(),
@@ -212,8 +210,8 @@ def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
         g5_cnt=get_int(row,"g5_cnt"), g5_amt=get_int(row,"g5_amt"),
         kk_cnt=get_int(row,"kk_cnt"), kk_amt=get_int(row,"kk_amt"),
         **stats,
-        level=level,   level_cnt=level_cnt,
-        cl5=cl5,       cl5_cnt=cl5_cnt,
+        dec=dec,   dec_ck=dec_ck,
+        cl5=cl5,       cl5_ck=cl5_ck,
         jpp=jpp,
         qh_hit=",".join(map(str, qh_hit)) if qh_hit else None,
         qhl   =",".join(map(str, qhl))    if qhl    else None,
@@ -221,8 +219,9 @@ def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
         jpck  =jpck,
         jpm_info=jpm_info,
         jpm_cnt =jpm_cnt,
-        is_no =is_no,
-        is_chi=is_chi,
+        is_jp =is_jp,
+        is_chia=is_chia,
+        is_day=is_day,
         updated_at=datetime.now(timezone.utc),
     )
 
@@ -230,8 +229,7 @@ def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
 
 UPSERT_SQL = """
 INSERT INTO public.l535kqdetail (
-    ky, qh_ky,
-    thu, ngay, dot,
+    thu, ngay, dot , ky, 
     n1, n2, n3, n4, n5, n6,
     dd_cnt, dd_amt,
     g1_cnt, g1_amt, g2_cnt, g2_amt, g3_cnt, g3_amt,
@@ -240,15 +238,15 @@ INSERT INTO public.l535kqdetail (
     dbx, dbdd, dd, sc, cam,
     snt, snt_cnt, xx, ke,
     t1, g0, p1, mod, sum,
-    level, level_cnt, cl5, cl5_cnt,
+    dec, dec_ck, 
+    cl5, cl5_ck,
     jpp,
-    qh_hit, qhl, qhc,
+    qh_ky, qh_hit, qhl, qhc,
     jpck,
     jpm_info, jpm_cnt,
-    is_no, is_chi, updated_at
+    is_jp, is_chia, is_day,updated_at
 ) VALUES (
-    %(ky)s, %(qh_ky)s,
-    %(thu)s, %(ngay)s, %(dot)s,
+    %(thu)s, %(ngay)s, %(dot)s,%(ky)s,
     %(n1)s, %(n2)s, %(n3)s, %(n4)s, %(n5)s, %(n6)s,
     %(dd_cnt)s, %(dd_amt)s,
     %(g1_cnt)s, %(g1_amt)s, %(g2_cnt)s, %(g2_amt)s, %(g3_cnt)s, %(g3_amt)s,
@@ -257,12 +255,13 @@ INSERT INTO public.l535kqdetail (
     %(dbx)s, %(dbdd)s, %(dd)s, %(sc)s, %(cam)s,
     %(snt)s, %(snt_cnt)s, %(xx)s, %(ke)s,
     %(t1)s, %(g0)s, %(p1)s, %(mod)s, %(sum)s,
-    %(level)s, %(level_cnt)s, %(cl5)s, %(cl5_cnt)s,
+    %(dec)s, %(dec_ck)s, %(cl5)s, %(cl5_ck)s,
     %(jpp)s,
+    %(qh_ky)s,
     %(qh_hit)s, %(qhl)s, %(qhc)s,
     %(jpck)s,
     %(jpm_info)s, %(jpm_cnt)s,
-    %(is_no)s, %(is_chi)s, %(updated_at)s
+    %(is_jp)s, %(is_chia)s, %(is_day)s, %(updated_at)s
 )
 ON CONFLICT (ky, qh_ky) DO UPDATE SET
     thu=EXCLUDED.thu, ngay=EXCLUDED.ngay, dot=EXCLUDED.dot,
@@ -283,13 +282,13 @@ ON CONFLICT (ky, qh_ky) DO UPDATE SET
     xx=EXCLUDED.xx, ke=EXCLUDED.ke,
     t1=EXCLUDED.t1, g0=EXCLUDED.g0, p1=EXCLUDED.p1,
     mod=EXCLUDED.mod, sum=EXCLUDED.sum,
-    level=EXCLUDED.level, level_cnt=EXCLUDED.level_cnt,
-    cl5=EXCLUDED.cl5,     cl5_cnt=EXCLUDED.cl5_cnt,
+    dec=EXCLUDED.dec, dec_ck=EXCLUDED.dec_ck,
+    cl5=EXCLUDED.cl5,     cl5_ck=EXCLUDED.cl5_ck,
     jpp=EXCLUDED.jpp,
     qh_hit=EXCLUDED.qh_hit, qhl=EXCLUDED.qhl, qhc=EXCLUDED.qhc,
     jpck=EXCLUDED.jpck,
     jpm_info=EXCLUDED.jpm_info, jpm_cnt=EXCLUDED.jpm_cnt,
-    is_no=EXCLUDED.is_no, is_chi=EXCLUDED.is_chi,
+    is_jp=EXCLUDED.is_jp, is_chia=EXCLUDED.is_chia,is_day=EXCLUDED.is_day,
     updated_at=EXCLUDED.updated_at;
 """
 
@@ -322,7 +321,7 @@ def main():
         print(f"  → Se xu ly: {len(display_rows)} ky")
 
         # 3. Pre-compute cache (get_n15 da co parse_num nen an toan)
-        level_cache = [compute_level(get_n15(r)) for r in all_rows]
+        dec_cache = [compute_dec(get_n15(r)) for r in all_rows]
         cl5_cache   = [compute_cl5(get_n15(r))   for r in all_rows]
 
         # 4. Upsert tung row
@@ -338,7 +337,7 @@ def main():
 
             detail = build_detail_row(
                 row, prev_n15, all_rows, global_idx, qh_ky,
-                level_cache, cl5_cache
+                dec_cache, cl5_cache
             )
             cur.execute(UPSERT_SQL, detail)
             upsert_count += 1
