@@ -4,6 +4,11 @@ update_l535kqdetail.py
 Doc du lieu tu public.l535kq, tinh toan toan bo chi so,
 upsert vao public.l535kqdetail.
 
+Bao gom cac cot Mega M645 va Power P655 gan nhat truoc tung ky L535:
+  - Dot 1 (13h): lay ky Mega/Power co ngay < ngay_l535
+  - Dot 2 (21h): lay ky Mega/Power co ngay <= ngay_l535
+    (vi Mega/Power xo luc 18h, truoc dot 2)
+
 Usage:
     python update_l535kqdetail.py [--n_ky 50] [--qh_ky 20]
 
@@ -15,7 +20,7 @@ import argparse
 import os
 import psycopg2
 import psycopg2.extras
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
@@ -171,36 +176,142 @@ def compute_stats(n15: list, n6: int, prev_n15: list) -> dict:
         t1=t1, g0=g0, p1=p1,
     )
 
+# ── Mega / Power lookup ───────────────────────────────────────────────────────
+
+def load_mega_rows(cur) -> list:
+    """
+    Lay toan bo M645KQ tu DB, sap xep DESC (moi nhat truoc).
+    Moi row: thu, ngay, ky, n1..n6
+    """
+    cur.execute("""
+        SELECT thu, ngay, ky, n1, n2, n3, n4, n5, n6
+        FROM public.m645kq
+        ORDER BY ky DESC
+    """)
+    return list(cur.fetchall())
+
+def load_power_rows(cur) -> list:
+    """
+    Lay toan bo P655KQ tu DB, sap xep DESC (moi nhat truoc).
+    Moi row: thu, ngay, ky, n1..n7
+    """
+    cur.execute("""
+        SELECT thu, ngay, ky, n1, n2, n3, n4, n5, n6, n7
+        FROM public.p655kq
+        ORDER BY ky DESC
+    """)
+    return list(cur.fetchall())
+
+def find_prev_ky(sorted_rows_desc: list, l535_ngay: date, dot: str) -> dict | None:
+    """
+    Tim ky Mega hoac Power gan nhat TRUOC ky L535.
+
+    Logic:
+      - Dot 1 (13h): lay ky co ngay < l535_ngay
+        (Mega/Power xo 18h, chua co ket qua truoc 13h cung ngay)
+      - Dot 2 (21h): lay ky co ngay <= l535_ngay
+        (Mega/Power xo 18h, da co ket qua truoc 21h cung ngay)
+
+    sorted_rows_desc: list sap xep DESC theo ky (moi nhat truoc).
+    Tra ve row dau tien thoa man, hoac None.
+    """
+    dot_str = (dot or "").strip()
+    for r in sorted_rows_desc:
+        r_ngay = r["ngay"]
+        if isinstance(r_ngay, str):
+            r_ngay = date.fromisoformat(r_ngay)
+        if dot_str == "1":
+            if r_ngay < l535_ngay:
+                return r
+        else:  # dot 2
+            if r_ngay <= l535_ngay:
+                return r
+    return None
+
+def extract_mega_fields(mg_row) -> dict:
+    """Trich cac truong Mega tu row M645KQ."""
+    if mg_row is None:
+        return dict(
+            mgthu=None, mgngay=None, mgky=None,
+            mgn1=None, mgn2=None, mgn3=None,
+            mgn4=None, mgn5=None, mgn6=None,
+        )
+    return dict(
+        mgthu  = (mg_row["thu"] or "").strip() or None,
+        mgngay = mg_row["ngay"],
+        mgky   = (mg_row["ky"]  or "").strip() or None,
+        mgn1   = parse_num(mg_row["n1"]),
+        mgn2   = parse_num(mg_row["n2"]),
+        mgn3   = parse_num(mg_row["n3"]),
+        mgn4   = parse_num(mg_row["n4"]),
+        mgn5   = parse_num(mg_row["n5"]),
+        mgn6   = parse_num(mg_row["n6"]),
+    )
+
+def extract_power_fields(pw_row) -> dict:
+    """Trich cac truong Power tu row P655KQ."""
+    if pw_row is None:
+        return dict(
+            pwthu=None, pwngay=None, pwky=None,
+            pwn1=None, pwn2=None, pwn3=None,
+            pwn4=None, pwn5=None, pwn6=None, pwn7=None,
+        )
+    return dict(
+        pwthu  = (pw_row["thu"] or "").strip() or None,
+        pwngay = pw_row["ngay"],
+        pwky   = (pw_row["ky"]  or "").strip() or None,
+        pwn1   = parse_num(pw_row["n1"]),
+        pwn2   = parse_num(pw_row["n2"]),
+        pwn3   = parse_num(pw_row["n3"]),
+        pwn4   = parse_num(pw_row["n4"]),
+        pwn5   = parse_num(pw_row["n5"]),
+        pwn6   = parse_num(pw_row["n6"]),
+        pwn7   = parse_num(pw_row["n7"]),
+    )
+
 # ── build detail row ──────────────────────────────────────────────────────────
 
 def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
-                     dec_cache, cl5_cache) -> dict:
+                     dec_cache, cl5_cache,
+                     mega_rows_desc, power_rows_desc) -> dict:
     n15 = get_n15(row)
     n6  = get_n6(row)
 
-    stats     = compute_stats(n15, n6, prev_n15)
+    stats   = compute_stats(n15, n6, prev_n15)
     dec     = compute_dec(n15)
-    cl5       = compute_cl5(n15)
-    dec_ck = compute_pattern_cnt(dec, dec_cache, idx)
-    cl5_ck   = compute_pattern_cnt(cl5,   cl5_cache,   idx)
-    jpp       = compute_jpp(n15, all_rows, idx)
-    qhl       = compute_qhl(all_rows, idx, qh_ky)
-    qh_set    = set(qhl)
-    qh_hit    = sorted(n for n in n15 if n in qh_set)
-    qhc       = len(qhl)
-    jpck      = compute_jpck(all_rows, idx)
+    cl5     = compute_cl5(n15)
+    dec_ck  = compute_pattern_cnt(dec, dec_cache, idx)
+    cl5_ck  = compute_pattern_cnt(cl5, cl5_cache, idx)
+    jpp     = compute_jpp(n15, all_rows, idx)
+    qhl     = compute_qhl(all_rows, idx, qh_ky)
+    qh_set  = set(qhl)
+    qh_hit  = sorted(n for n in n15 if n in qh_set)
+    qhc     = len(qhl)
+    jpck    = compute_jpck(all_rows, idx)
     jpm_info, jpm_cnt = compute_jpmatch(n15, all_rows, idx)
 
-    is_jp  = get_int(row, "dd_cnt") > 0
-    is_chia = get_int(row, "dd_cnt") ==-1
-    is_day = row["ngay"].day in [int(x) for x in n15]
+    is_jp   = get_int(row, "dd_cnt") > 0
+    is_chia = get_int(row, "dd_cnt") == -1
+    is_day  = row["ngay"].day in [int(x) for x in n15]
+
+    # ── Mega / Power gan nhat truoc ky nay ──
+    l535_ngay = row["ngay"]
+    if isinstance(l535_ngay, str):
+        l535_ngay = date.fromisoformat(l535_ngay)
+    dot = (row["dot"] or "").strip()
+
+    mg_row = find_prev_ky(mega_rows_desc,  l535_ngay, dot)
+    pw_row = find_prev_ky(power_rows_desc, l535_ngay, dot)
+
+    mega_fields  = extract_mega_fields(mg_row)
+    power_fields = extract_power_fields(pw_row)
 
     return dict(
         ky      = (row["ky"] or "").strip(),
         qh_ky   = qh_ky,
         thu     = (row["thu"] or "").strip() or None,
         ngay    = row["ngay"],
-        dot     = (row["dot"] or "").strip() or None,
+        dot     = dot or None,
         n1=n15[0], n2=n15[1], n3=n15[2], n4=n15[3], n5=n15[4], n6=n6,
         dd_cnt=get_int(row,"dd_cnt"), dd_amt=get_int(row,"dd_amt"),
         g1_cnt=get_int(row,"g1_cnt"), g1_amt=get_int(row,"g1_amt"),
@@ -211,7 +322,7 @@ def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
         kk_cnt=get_int(row,"kk_cnt"), kk_amt=get_int(row,"kk_amt"),
         **stats,
         dec=dec,   dec_ck=dec_ck,
-        cl5=cl5,       cl5_ck=cl5_ck,
+        cl5=cl5,   cl5_ck=cl5_ck,
         jpp=jpp,
         qh_hit=",".join(map(str, qh_hit)) if qh_hit else None,
         qhl   =",".join(map(str, qhl))    if qhl    else None,
@@ -222,6 +333,8 @@ def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
         is_jp =is_jp,
         is_chia=is_chia,
         is_day=is_day,
+        **mega_fields,
+        **power_fields,
         updated_at=datetime.now(timezone.utc),
     )
 
@@ -229,7 +342,7 @@ def build_detail_row(row, prev_n15, all_rows, idx, qh_ky,
 
 UPSERT_SQL = """
 INSERT INTO public.l535kqdetail (
-    thu, ngay, dot , ky, 
+    thu, ngay, dot, ky,
     n1, n2, n3, n4, n5, n6,
     dd_cnt, dd_amt,
     g1_cnt, g1_amt, g2_cnt, g2_amt, g3_cnt, g3_amt,
@@ -238,15 +351,18 @@ INSERT INTO public.l535kqdetail (
     dbx, dbdd, dd, sc, cam,
     snt, snt_cnt, xx, ke,
     t1, g0, p1, mod, sum,
-    dec, dec_ck, 
+    dec, dec_ck,
     cl5, cl5_ck,
     jpp,
     qh_ky, qh_hit, qhl, qhc,
     jpck,
     jpm_info, jpm_cnt,
-    is_jp, is_chia, is_day,updated_at
+    is_jp, is_chia, is_day,
+    mgthu, mgngay, mgky, mgn1, mgn2, mgn3, mgn4, mgn5, mgn6,
+    pwthu, pwngay, pwky, pwn1, pwn2, pwn3, pwn4, pwn5, pwn6, pwn7,
+    updated_at
 ) VALUES (
-    %(thu)s, %(ngay)s, %(dot)s,%(ky)s,
+    %(thu)s, %(ngay)s, %(dot)s, %(ky)s,
     %(n1)s, %(n2)s, %(n3)s, %(n4)s, %(n5)s, %(n6)s,
     %(dd_cnt)s, %(dd_amt)s,
     %(g1_cnt)s, %(g1_amt)s, %(g2_cnt)s, %(g2_amt)s, %(g3_cnt)s, %(g3_amt)s,
@@ -255,13 +371,16 @@ INSERT INTO public.l535kqdetail (
     %(dbx)s, %(dbdd)s, %(dd)s, %(sc)s, %(cam)s,
     %(snt)s, %(snt_cnt)s, %(xx)s, %(ke)s,
     %(t1)s, %(g0)s, %(p1)s, %(mod)s, %(sum)s,
-    %(dec)s, %(dec_ck)s, %(cl5)s, %(cl5_ck)s,
+    %(dec)s, %(dec_ck)s,
+    %(cl5)s, %(cl5_ck)s,
     %(jpp)s,
-    %(qh_ky)s,
-    %(qh_hit)s, %(qhl)s, %(qhc)s,
+    %(qh_ky)s, %(qh_hit)s, %(qhl)s, %(qhc)s,
     %(jpck)s,
     %(jpm_info)s, %(jpm_cnt)s,
-    %(is_jp)s, %(is_chia)s, %(is_day)s, %(updated_at)s
+    %(is_jp)s, %(is_chia)s, %(is_day)s,
+    %(mgthu)s, %(mgngay)s, %(mgky)s, %(mgn1)s, %(mgn2)s, %(mgn3)s, %(mgn4)s, %(mgn5)s, %(mgn6)s,
+    %(pwthu)s, %(pwngay)s, %(pwky)s, %(pwn1)s, %(pwn2)s, %(pwn3)s, %(pwn4)s, %(pwn5)s, %(pwn6)s, %(pwn7)s,
+    %(updated_at)s
 )
 ON CONFLICT (ky, qh_ky) DO UPDATE SET
     thu=EXCLUDED.thu, ngay=EXCLUDED.ngay, dot=EXCLUDED.dot,
@@ -283,12 +402,18 @@ ON CONFLICT (ky, qh_ky) DO UPDATE SET
     t1=EXCLUDED.t1, g0=EXCLUDED.g0, p1=EXCLUDED.p1,
     mod=EXCLUDED.mod, sum=EXCLUDED.sum,
     dec=EXCLUDED.dec, dec_ck=EXCLUDED.dec_ck,
-    cl5=EXCLUDED.cl5,     cl5_ck=EXCLUDED.cl5_ck,
+    cl5=EXCLUDED.cl5, cl5_ck=EXCLUDED.cl5_ck,
     jpp=EXCLUDED.jpp,
     qh_hit=EXCLUDED.qh_hit, qhl=EXCLUDED.qhl, qhc=EXCLUDED.qhc,
     jpck=EXCLUDED.jpck,
     jpm_info=EXCLUDED.jpm_info, jpm_cnt=EXCLUDED.jpm_cnt,
-    is_jp=EXCLUDED.is_jp, is_chia=EXCLUDED.is_chia,is_day=EXCLUDED.is_day,
+    is_jp=EXCLUDED.is_jp, is_chia=EXCLUDED.is_chia, is_day=EXCLUDED.is_day,
+    mgthu=EXCLUDED.mgthu, mgngay=EXCLUDED.mgngay, mgky=EXCLUDED.mgky,
+    mgn1=EXCLUDED.mgn1, mgn2=EXCLUDED.mgn2, mgn3=EXCLUDED.mgn3,
+    mgn4=EXCLUDED.mgn4, mgn5=EXCLUDED.mgn5, mgn6=EXCLUDED.mgn6,
+    pwthu=EXCLUDED.pwthu, pwngay=EXCLUDED.pwngay, pwky=EXCLUDED.pwky,
+    pwn1=EXCLUDED.pwn1, pwn2=EXCLUDED.pwn2, pwn3=EXCLUDED.pwn3,
+    pwn4=EXCLUDED.pwn4, pwn5=EXCLUDED.pwn5, pwn6=EXCLUDED.pwn6, pwn7=EXCLUDED.pwn7,
     updated_at=EXCLUDED.updated_at;
 """
 
@@ -311,20 +436,26 @@ def main():
     cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
     try:
-        # 1. Lay toan bo lich su DESC
+        # 1. Lay toan bo lich su L535 DESC
         cur.execute("SELECT * FROM public.l535kq ORDER BY ky DESC")
         all_rows = list(cur.fetchall())
         print(f"  → Tong ky trong l535kq: {len(all_rows)}")
 
-        # 2. Display range
+        # 2. Lay toan bo Mega va Power DESC
+        mega_rows_desc  = load_mega_rows(cur)
+        power_rows_desc = load_power_rows(cur)
+        print(f"  → Tong ky Mega : {len(mega_rows_desc)}")
+        print(f"  → Tong ky Power: {len(power_rows_desc)}")
+
+        # 3. Display range
         display_rows = all_rows[:n_ky] if n_ky > 0 else all_rows
         print(f"  → Se xu ly: {len(display_rows)} ky")
 
-        # 3. Pre-compute cache (get_n15 da co parse_num nen an toan)
+        # 4. Pre-compute cache
         dec_cache = [compute_dec(get_n15(r)) for r in all_rows]
-        cl5_cache   = [compute_cl5(get_n15(r))   for r in all_rows]
+        cl5_cache = [compute_cl5(get_n15(r)) for r in all_rows]
 
-        # 4. Upsert tung row
+        # 5. Upsert tung row
         upsert_count = 0
         for i, row in enumerate(display_rows):
             ky_str     = (row["ky"] or "").strip()
@@ -337,7 +468,8 @@ def main():
 
             detail = build_detail_row(
                 row, prev_n15, all_rows, global_idx, qh_ky,
-                dec_cache, cl5_cache
+                dec_cache, cl5_cache,
+                mega_rows_desc, power_rows_desc
             )
             cur.execute(UPSERT_SQL, detail)
             upsert_count += 1
