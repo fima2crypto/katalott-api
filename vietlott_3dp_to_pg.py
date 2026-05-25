@@ -23,6 +23,9 @@ import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
+import pg_m3dp_to_gs
+
+
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 load_dotenv()
 
@@ -423,3 +426,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    pg_m3dp_to_gs.main()
