@@ -2,10 +2,7 @@
 Vietlott Lotto 5/35 - Scrape & Insert PostgreSQL
 Bang: public.l535kq
 
-Cau truc so:
-  RetExtraParam1: 5 so chinh (span.bong_tron) + 1 so bo sung (span.bong_tron.active)
-  RetExtraParam2: bang giai thuong
-  RetExtraParam3: so ky (plain text)
+dot: 5/35 quay 2 lan/ngay -> tinh tu ky: le=1, chan=2
 
 Cach dung:
   python vietlott_535_to_pg.py --ky 00600 --dry-run
@@ -13,17 +10,17 @@ Cach dung:
   python vietlott_535_to_pg.py --from 590 --to 600
   python vietlott_535_to_pg.py --latest
   python vietlott_535_to_pg.py --sync
+  python vietlott_535_to_pg.py --html trang.html --dry-run   (trang luu tu trinh duyet)
 """
 
 import argparse
 import io
-import json
 import os
 import re
 import sys
 import time
+import unicodedata
 from datetime import datetime
-
 
 import psycopg2
 import requests
@@ -44,231 +41,122 @@ DB_CONFIG = {
     "password": os.getenv("DB_PASSWORD", "bin"),
 }
 
-# ── API ─────────────────────────────────────────────────────────────────────
-BASE_URL = "https://vietlott.vn"
-ASHX_ENV = f"{BASE_URL}/ajaxpro/Vietlott.Utility.WebEnvironments,Vietlott.Utility.ashx"
-ASHX_535 = f"{BASE_URL}/ajaxpro/Vietlott.PlugIn.WebParts.Game535ResultDetailWebPart,Vietlott.PlugIn.WebParts.ashx"
-PAGE_URL = f"{BASE_URL}/vi/trung-thuong/ket-qua-trung-thuong/535"
-KEY = "4212bda9"
+# ── Trang ket qua ───────────────────────────────────────────────────────────
+PAGE_URL = "https://vietlott.vn/vi/san-pham/lotto-5-35.html"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-
-HEADERS_BASE = {
-    "User-Agent": UA,
-    "Content-Type": "application/json; charset=utf-8",
-    "X-Requested-With": "XMLHttpRequest",
-}
+DEBUG_FILE = "debug_535.html"
 
 THU_FROM_WEEKDAY = {0: "T2", 1: "T3", 2: "T4", 3: "T5", 4: "T6", 5: "T7", 6: "CN"}
 
 SESSION = requests.Session()
-SESSION.headers.update(HEADERS_BASE)
+SESSION.headers.update({"User-Agent": UA})
 
 
-# ── Render info ───────────────────────────────────────────────────────────────
-def get_render_info() -> dict:
-    r = SESSION.post(
-        ASHX_ENV,
-        headers={"X-AjaxPro-Method": "ServerSideFrontEndCreateRenderInfo"},
-        data=json.dumps({"SiteId": "main.frontend.vi"}),
-        timeout=10,
-    )
-    info = r.json()["value"]
-    info["SiteLang"] = "vi"
-    return info
+# ── Helpers ───────────────────────────────────────────────────────────────────
+def first_int(s: str) -> int:
+    """Lay so dau tien: '7.483.495.000 CHUA DAT MUC CHIA' -> 7483495000."""
+    m = re.search(r"\d[\d.,]*", s)
+    return int(re.sub(r"\D", "", m.group(0))) if m else 0
 
 
-def parse_cnt(s: str) -> int:
-    return int(re.sub(r"\D", "", s) or "0")
-
-
-def parse_amt(s: str) -> int:
-    return int(re.sub(r"\D", "", s) or "0")
+def clean(tag) -> str:
+    text = unicodedata.normalize("NFC", tag.get_text(" ", strip=True))
+    return " ".join(text.split())
 
 
 # ── Parse ─────────────────────────────────────────────────────────────────────
-def parse_value(value: dict, ky: str) -> dict:
+def parse_page(html: str, ky: str | None = None) -> dict:
     """
-    Parse API response -> dict khop schema l535kq.
-
-    RetExtraParam1:
-      - <H5> chua ngay: "Ky quay thuong #00600 ngay 24/04/2026"
-      - <span class="bong_tron small">08</span> x5  -> n1..n5
-      - <span class="bong_tron small no-margin-right active">10</span> -> n6 (so bo sung)
-
-    RetExtraParam2: bang giai thuong
-      row[0]: header Giai Dac Dac + jackpot amt
-      row[1]: header cot
-      row[2]: Giai Dac Dac | cnt | amt
-      row[3]: Giai Nhat    | cnt | amt
-      row[4]: Giai Nhi     | cnt | amt
-      row[5]: Giai Ba      | cnt | amt
-      row[6]: Giai Tu      | cnt | amt
-      row[7]: Giai Nam     | cnt | amt
-      row[8]: Giai KK      | cnt | amt
-
-    dot: 5/35 quay 2 lan/ngay
-      -> tinh tu ky: le=1, chan=2
+    Parse HTML trang san pham -> dict khop schema l535kq.
+    Bao loi (ValueError) neu thieu du lieu, de khong ghi so sai vao DB.
     """
+    soup = BeautifulSoup(html, "html.parser")
 
-    # ── RetExtraParam1: ngay + so quay ──────────────────────────────────────
-    p1 = value.get("RetExtraParam1", "") or ""
-    soup = BeautifulSoup(p1, "html.parser")
+    # ── Ky quay va ngay ─────────────────────────────────────────────────────
+    ky_tag = soup.select_one("[data-vl-per-ky]")
+    day_tag = soup.select_one("[data-vl-per-day]")
+    m_ky = re.search(r"\d{5}", clean(ky_tag)) if ky_tag else None
+    m_day = re.search(r"\d{2}/\d{2}/\d{4}", clean(day_tag)) if day_tag else None
+    if not m_ky or not m_day:
+        raise ValueError("khong thay ky quay / ngay")
 
-    # Ngay + thu
-    ngay, thu = None, ""
-    for tag in soup.find_all(["h5", "H5"]):
-        m = re.search(r"(\d{2}/\d{2}/\d{4})", tag.get_text())
-        if m:
-            ngay = datetime.strptime(m.group(1), "%d/%m/%Y").date()
-            thu = THU_FROM_WEEKDAY[ngay.weekday()]
-            break
+    page_ky = m_ky.group(0)
+    if ky and page_ky != ky:
+        raise ValueError(f"trang tra ve ky {page_ky}, khong phai {ky}")
+    ngay = datetime.strptime(m_day.group(0), "%d/%m/%Y").date()
 
-    # So quay: lay tat ca span.bong_tron
-    # So chinh: khong co class "active"
-    # So bo sung (n6): co class "active"
-    so_chinh = []
-    so_bs = None
-    for span in soup.find_all("span", class_="bong_tron"):
-        txt = span.get_text(strip=True)
-        if not txt.isdigit():
-            continue
-        classes = span.get("class", [])
-        if "active" in classes:
-            so_bs = txt.zfill(2)
-        else:
-            so_chinh.append(txt.zfill(2))
-
-    # Pad neu thieu
-    while len(so_chinh) < 5:
-        so_chinh.append(None)
-
-    n1 = so_chinh[0] if len(so_chinh) > 0 else None
-    n2 = so_chinh[1] if len(so_chinh) > 1 else None
-    n3 = so_chinh[2] if len(so_chinh) > 2 else None
-    n4 = so_chinh[3] if len(so_chinh) > 3 else None
-    n5 = so_chinh[4] if len(so_chinh) > 4 else None
-    n6 = so_bs
-
-    # dot: le=1, chan=2
-    dot = "1" if int(ky) % 2 == 1 else "2"
-
-    # ── RetExtraParam2: bang giai thuong ────────────────────────────────────
-    p2 = value.get("RetExtraParam2", "") or ""
-    soup2 = BeautifulSoup(p2, "html.parser")
+    # ── So quay: 5 so chinh + 1 so dac biet (cuoi) ──────────────────────────
+    numbers = [
+        s.get_text(strip=True).zfill(2)
+        for s in soup.select('[data-vl-balls="lotto535"] span.mg-sp-ball')
+        if s.get_text(strip=True).isdigit()
+    ]
+    if len(numbers) != 6:
+        raise ValueError(f"can 6 so, doc duoc {len(numbers)}: {numbers}")
 
     data: dict = {
-        "thu": thu,
+        "thu": THU_FROM_WEEKDAY[ngay.weekday()],
         "ngay": ngay,
-        "dot": dot,
-        "ky": ky,
-        "n1": n1,
-        "n2": n2,
-        "n3": n3,
-        "n4": n4,
-        "n5": n5,
-        "n6": n6,
-        "dd_cnt": 0,
-        "dd_amt": 0,
-        "g1_cnt": 0,
-        "g1_amt": 10_000_000,
-        "g2_cnt": 0,
-        "g2_amt": 5_000_000,
-        "g3_cnt": 0,
-        "g3_amt": 500_000,
-        "g4_cnt": 0,
-        "g4_amt": 100_000,
-        "g5_cnt": 0,
-        "g5_amt": 30_000,
-        "kk_cnt": 0,
-        "kk_amt": 10_000,
-        "is_chia": False
+        "dot": "1" if int(page_ky) % 2 == 1 else "2",
+        "ky": page_ky,
     }
+    for i, n in enumerate(numbers, start=1):
+        data[f"n{i}"] = n
 
-    # Cau truc bang co dinh:
-    # row[0]: len=2  -> col[1] = jackpot amt
-    # row[1]: header (bo qua)
-    # row[2]: Giai DD  -> col[2]=cnt, col[3]=amt
-    # row[3]: Giai G1  -> col[2]=cnt, col[3]=amt
-    # row[4]: Giai G2
-    # row[5]: Giai G3
-    # row[6]: Giai G4
-    # row[7]: Giai G5
-    # row[8]: Giai KK
-    FIELD_MAP = {
-        2: ("dd_cnt", "dd_amt"),
-        3: ("g1_cnt", "g1_amt"),
-        4: ("g2_cnt", "g2_amt"),
-        5: ("g3_cnt", "g3_amt"),
-        6: ("g4_cnt", "g4_amt"),
-        7: ("g5_cnt", "g5_amt"),
-        8: ("kk_cnt", "kk_amt"),
+    # ── Bang giai thuong: Giai | Ket qua | So luong | Gia tri ───────────────
+    # Cot dau gom ten giai + mo ta, vd "Giai nhat Trung 5 so chinh"
+    prefixes = {
+        "giải độc đắc": "dd",
+        "giải nhất": "g1",
+        "giải nhì": "g2",
+        "giải ba": "g3",
+        "giải tư": "g4",
+        "giải năm": "g5",
+        "giải khuyến khích": "kk",
     }
-    for i, row in enumerate(soup2.select("table tr")):
+    for row in soup.select("table tr"):
         cols = row.find_all(["td", "th"])
-        if i == 0 and len(cols) == 2:
-            # Jackpot amt tu row[0]
-            data["dd_amt"] = parse_amt(cols[1].get_text(strip=True))
-        elif i in FIELD_MAP and len(cols) >= 4:
-            cnt_key, amt_key = FIELD_MAP[i]
-            data[cnt_key] = parse_cnt(cols[2].get_text(strip=True))
-            amt = parse_amt(cols[3].get_text(strip=True))
-            if amt:
-                data[amt_key] = amt
+        if len(cols) < 4:
+            continue
+        label = clean(cols[0]).lower()
+        for name, prefix in prefixes.items():
+            if label.startswith(name):
+                data[f"{prefix}_cnt"] = first_int(clean(cols[2]))
+                data[f"{prefix}_amt"] = first_int(clean(cols[3]))
 
-    # Ky chia: neu g1_amt > 10tr hoac g2_amt > 5tr -> dd_cnt = 88
+    missing = [p for p in prefixes.values() if f"{p}_cnt" not in data]
+    if missing:
+        raise ValueError(f"thieu dong giai thuong: {missing}")
+
+    # Ky chia: giai nhat > 10tr hoac giai nhi > 5tr -> dd_cnt = -1
     if data["g1_amt"] > 10_000_000 or data["g2_amt"] > 5_000_000:
         data["dd_cnt"] = -1
 
     return data
 
 
-# ── Fetch 1 ky ───────────────────────────────────────────────────────────────
-def fetch_ky(ky: str, render_info: dict) -> dict | None:
-    ky = ky.zfill(5)
-    payload = {"ORenderInfo": render_info, "Key": KEY, "DrawId": ky}
+# ── Tai trang ────────────────────────────────────────────────────────────────
+def fetch_ky(ky: str | None = None) -> dict | None:
+    """ky=None -> ky moi nhat (trang khong co tham so drawCode)."""
+    ky = ky.zfill(5) if ky else None
+    label = ky or "moi nhat"
+    params = {"drawCode": ky} if ky else None
     try:
-        r = SESSION.post(
-            ASHX_535,
-            headers={
-                "X-AjaxPro-Method": "ServerSideDrawResult",
-                "Referer": f"{PAGE_URL}?id={ky}&nocatche=1",
-            },
-            data=json.dumps(payload),
-            timeout=15,
-        )
-        r.raise_for_status()
-        value = r.json().get("value", {})
-        if not value or value.get("Error"):
-            print(f"  [SKIP] Ky {ky}: {value.get('InfoMessage', 'no data')}")
-            return None
-        return parse_value(value, ky)
-    except Exception as e:
-        print(f"  [ERROR] Ky {ky}: {e}")
+        r = SESSION.get(PAGE_URL, params=params, timeout=20)
+    except requests.RequestException as e:
+        print(f"  [ERROR] Ky {label}: {e}")
         return None
 
-
-# ── Lay ky moi nhat tren Vietlott ────────────────────────────────────────────
-def get_latest_ky_vietlott(render_info: dict) -> str | None:
+    r.encoding = "utf-8"
     try:
-        r = SESSION.post(
-            ASHX_535,
-            headers={"X-AjaxPro-Method": "ServerSideDrawResult", "Referer": PAGE_URL},
-            data=json.dumps({"ORenderInfo": render_info, "Key": KEY, "DrawId": ""}),
-            timeout=15,
-        )
-        value = r.json().get("value", {})
-        # RetExtraParam3 chua so ky plain text: "00600"
-        p3 = (value.get("RetExtraParam3", "") or "").strip()
-        if re.match(r"^\d{5}$", p3):
-            return p3
-        # Fallback: lay tu RetExtraParam1
-        p1 = value.get("RetExtraParam1", "") or ""
-        m = re.search(r"#(\d{5})", p1)
-        if m:
-            return m.group(1)
-    except Exception as e:
-        print(f"  [ERROR] get_latest_ky_vietlott: {e}")
-    return None
+        r.raise_for_status()
+        return parse_page(r.text, ky)
+    except (requests.HTTPError, ValueError) as e:
+        with open(DEBUG_FILE, "w", encoding="utf-8") as f:
+            f.write(r.text)
+        print(f"  [ERROR] Ky {label}: HTTP {r.status_code} - {e}")
+        print(f"  Da luu trang nhan duoc vao {DEBUG_FILE}")
+        return None
 
 
 # ── DB helpers ────────────────────────────────────────────────────────────────
@@ -314,7 +202,9 @@ def upsert(conn, data: dict):
 
 
 def print_data(data: dict):
-    print(f"  ngay={data['ngay']}  thu={data['thu']}  dot={data['dot']}")
+    print(
+        f"  ky={data['ky']}  ngay={data['ngay']}  thu={data['thu']}  dot={data['dot']}"
+    )
     print(
         f"  so : {data['n1']} {data['n2']} {data['n3']} {data['n4']} {data['n5']} | {data['n6']}"
     )
@@ -325,59 +215,13 @@ def print_data(data: dict):
     print(f"  dd_amt={data['dd_amt']:,}")
 
 
-# ── Sync ─────────────────────────────────────────────────────────────────────
-def sync_missing(dry_run: bool = False, delay: float = 1.2):
-    """Sync tu ky moi nhat trong DB+1 den ky moi nhat tren Vietlott."""
-    print("[INFO] Lay RenderInfo...")
-    render_info = get_render_info()
-
-    print("[INFO] Lay ky moi nhat tren Vietlott...")
-    latest_vietlott = get_latest_ky_vietlott(render_info)
-    if not latest_vietlott:
-        print("[ERROR] Khong lay duoc ky moi nhat tu Vietlott.")
-        return
-    print(f"  -> Vietlott: {latest_vietlott}")
-
-    conn = psycopg2.connect(**DB_CONFIG)
-    try:
-        latest_db = get_latest_ky_in_db(conn)
-        print(f"  -> DB      : {str(latest_db).zfill(5)}")
-
-        ky_from = latest_db + 1
-        ky_to = int(latest_vietlott)
-
-        if ky_from > ky_to:
-            print("[INFO] DB da cap nhat day du.")
-            return
-
-        ky_list = [str(i).zfill(5) for i in range(ky_from, ky_to + 1)]
-        print(f"[INFO] Can sync {len(ky_list)} ky: {ky_list[0]} -> {ky_list[-1]}")
-
-        ok = skip = err = 0
-        for ky in ky_list:
-            print(f"\n[KY {ky}]")
-            data = fetch_ky(ky, render_info)
-            if data is None:
-                skip += 1
-                continue
-            print_data(data)
-            if not dry_run:
-                try:
-                    upsert(conn, data)
-                    print("  [OK] Upsert thanh cong.")
-                    ok += 1
-                except Exception as e:
-                    print(f"  [ERROR] {e}")
-                    err += 1
-            else:
-                print("  [DRY-RUN] Khong insert.")
-                ok += 1
-            if len(ky_list) > 1:
-                time.sleep(delay)
-
-        print(f"\n[DONE] {ok} thanh cong | {skip} bo qua | {err} loi")
-    finally:
-        conn.close()
+def save(conn, data: dict):
+    print_data(data)
+    if conn is None:
+        print("  [DRY-RUN] Khong insert.")
+    else:
+        upsert(conn, data)
+        print("  [OK] Upsert thanh cong.")
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -392,6 +236,7 @@ def main():
     grp.add_argument(
         "--sync", action="store_true", help="Sync DB+1 -> Vietlott moi nhat"
     )
+    grp.add_argument("--html", type=str, help="Doc tu file HTML da luu")
     parser.add_argument(
         "--to", dest="ky_to", type=int, help="Ky ket thuc (dung voi --from)"
     )
@@ -403,41 +248,50 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.sync:
-        sync_missing(dry_run=args.dry_run, delay=args.delay)
-        return
+    if args.ky_from is not None and args.ky_to is None:
+        parser.error("--from can dung voi --to")
 
-    print("[INFO] Lay RenderInfo...")
-    render_info = get_render_info()
+    # --sync can doc DB de biet ky cuoi, ke ca khi dry-run
+    conn = None
+    if args.sync or not args.dry_run:
+        conn = psycopg2.connect(**DB_CONFIG)
+    out = None if args.dry_run else conn
 
-    if args.latest:
-        latest = get_latest_ky_vietlott(render_info)
-        if not latest:
-            print("[ERROR] Khong lay duoc ky moi nhat.")
-            return
-        print(f"[INFO] Ky moi nhat: {latest}")
-        ky_list = [latest]
-    elif args.ky:
-        ky_list = [args.ky.zfill(5)]
-    else:
-        if args.ky_to is None:
-            parser.error("--from can dung voi --to")
-        ky_list = [str(i).zfill(5) for i in range(args.ky_from, args.ky_to + 1)]
-
-    conn = None if args.dry_run else psycopg2.connect(**DB_CONFIG)
     try:
-        for ky in ky_list:
+        if args.html:
+            with open(args.html, encoding="utf-8") as f:
+                save(out, parse_page(f.read()))
+            return
+
+        if args.latest:
+            data = fetch_ky()
+            if data:
+                save(out, data)
+            return
+
+        if args.sync:
+            latest = fetch_ky()
+            if not latest:
+                return
+            start = get_latest_ky_in_db(conn) + 1
+            end = int(latest["ky"])
+            if start > end:
+                print("[INFO] DB da cap nhat day du.")
+                return
+        elif args.ky:
+            start = end = int(args.ky)
+        else:
+            start, end = args.ky_from, args.ky_to
+
+        for i in range(start, end + 1):
+            ky = str(i).zfill(5)
             print(f"\n[KY {ky}]")
-            data = fetch_ky(ky, render_info)
+            data = fetch_ky(ky)
             if data is None:
-                continue
-            print_data(data)
-            if not args.dry_run:
-                upsert(conn, data)
-                print("  [OK] Upsert thanh cong.")
-            else:
-                print("  [DRY-RUN] Khong insert.")
-            if len(ky_list) > 1:
+                # Dung lai: tranh bo sot ky (sync dua vao MAX) va tranh goi don dap
+                break
+            save(out, data)
+            if i < end:
                 time.sleep(args.delay)
     finally:
         if conn:
@@ -446,4 +300,5 @@ def main():
 
 if __name__ == "__main__":
     main()
-    pg_l535_to_gs.main()
+    if "--dry-run" not in sys.argv:
+        pg_l535_to_gs.main()
